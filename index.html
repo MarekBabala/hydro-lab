@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Hydro Lab · 3D water treatment and elbow CFD</title>
+<title>Hydro Lab · Live 3D valve flow, water treatment and elbow CFD</title>
 <meta name="theme-color" content="#0969da">
 <meta property="og:title" content="Hydro Lab · Explore water in 3D">
 <meta property="og:type" content="website">
-<meta property="og:description" content="Trace dye through a softener and RO filters, solve a copper elbow in 3D and compare pressure spikes with and without a water hammer arrestor.">
-<meta name="description" content="Trace water through an interactive 3D softener and reverse osmosis system. Run 3D elbow CFD, track dye, and compare water hammer with and without an arrestor.">
+<meta property="og:description" content="Turn a valve in 5% steps and watch 3D flow solved live on your graphics card. Then trace dye through a softener and compare pressure spikes with and without an arrestor.">
+<meta name="description" content="Open and close a ball, gate or butterfly valve in 5% steps and watch real-time 3D fluid dynamics in your browser. Explore a softener, reverse osmosis, elbow CFD and water hammer.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 36'%3E%3Cpath fill='%230969fa' d='M16 0Q2 16 2 22a14 14 0 0 0 28 0Q30 16 16 0'/%3E%3C/svg%3E">
 <style>
 :root{--ink:#12233c;--sub:#566880;--line:#dce3ec;--blue:#1266ec;--pale:#eaf3ff;--pad:clamp(18px,1.85vw,32px);--gap:clamp(15px,2.55vh,30px);--header:70px;color:var(--ink);font:16px "Inter","Segoe UI",Arial,sans-serif;font-synthesis:none}
@@ -414,6 +414,7 @@ tbody th small{font-size:.75rem}
 @media(max-width:390px){.tools button{padding-inline:4px}.brand{font-size:1.08rem;gap:4px}.tools .dark{font-size:.8rem;min-width:68px}.brand svg{width:24px}#scope #quantity button{font-size:.72rem}}
 
 </style>
+<link rel="stylesheet" href="lab/lab.css?v=20261221">
 <noscript><style>
 .tools,aside,#dash,nav,footer,.stack{display:none!important}
 main,article{display:block;height:calc(100dvh - var(--header));min-height:0}
@@ -474,10 +475,8 @@ main,article{display:block;height:calc(100dvh - var(--header));min-height:0}
   <div id="fixedBox" hidden></div>
   <div id="supplyLive"><div><b id="livePressure">55.0 psi</b><small id="pumpState">City supply</small></div><canvas id="supplyPlot" aria-label="One repeating supply pressure cycle and the current position"></canvas></div>
   <div id="sliders"></div>
-  <div class="switches">
-   <button class="toggle" id="valve" role="switch"><span>Main valve</span><small>Open</small><b></b></button>
-   <button class="toggle" id="tap" role="switch"><span>Kitchen tap</span><small>Open</small><b></b></button>
-  </div>
+  <div id="valveDials"><div id="dialValve"></div><div id="dialHouse"></div><div id="dialTap"></div></div>
+  <p id="valveNote"></p>
  </section>
  <section id="stress">
   <div class="row"><h2><i data-i="pulse"></i>Seal stress test</h2><button class="icon" id="info" title="About the hypothetical seal" aria-label="About the hypothetical seal"><i data-i="info"></i></button></div>
@@ -505,7 +504,7 @@ main,article{display:block;height:calc(100dvh - var(--header));min-height:0}
   </div>
   <nav>
    <div class="group" id="views" aria-label="Camera views">
-    <button data-v="system" class="active"><i data-i="box"></i>System</button><button data-v="elbow" title="Run a 3D flow calculation in the copper elbow">Elbow <span>CFD</span></button><button data-v="softener">Softener</button><button data-v="ro">RO filters</button><button data-v="seal">Seal</button><button data-v="chamber">Arrestor</button>
+    <button data-v="live">Live valve</button><button data-v="system" class="active"><i data-i="box"></i>System</button><button data-v="elbow" title="Run a 3D flow calculation in the copper elbow">Elbow <span>CFD</span></button><button data-v="softener">Softener</button><button data-v="ro">RO filters</button><button data-v="seal">Seal</button><button data-v="chamber">Arrestor</button>
    </div>
    <div class="group modes">
     <button id="cut" aria-pressed="true" title="Toggle cutaway" aria-label="Cutaway"><i data-i="layers"></i><span>Cutaway</span></button>
@@ -570,6 +569,11 @@ main,article{display:block;height:calc(100dvh - var(--header));min-height:0}
 </article>
 </main>
 <dialog id="modal"><div class="row"><h2 id="title"></h2><button class="icon" id="close" aria-label="Close"><i data-i="x"></i></button></div><div id="content"></div></dialog>
+<script src="lab/valves.js?v=20261221"></script>
+<script src="lab/gpu-flow.js?v=20261221"></script>
+<script src="lab/live-scene.js?v=20261221"></script>
+<script src="lab/dial.js?v=20261221"></script>
+<script src="lab/live.js?v=20261221"></script>
 <script>
 // Units inside the pipe solver are m, s, Pa. Pressure is gauge throughout.
 const Hydro=(()=>{
@@ -584,17 +588,33 @@ const Hydro=(()=>{
    let turb=.25/Math.log10(1.5e-6/(3.7*D)+5.74/re**.9)**2
    return lam+(turb-lam)*Math.min(1,(re-2300)/1700)
  }
+ // Valve openings are percent of handle travel. A shut main valve previews
+ // the flow at its last open position, so the hammer plot stays useful.
  function flow(s){
-   const tap=s.tap&&!s.isolate&&!s.regen?.35*Math.max(0,(s.pressure-10)/50):0
-   const ro=tap*3, feed=s.regen?1:s.demand+ro, v=velocity(feed)
+   const main=(s.valve||s.last||100)/100, regen=!!s.regen
+   const net=Valves.network({pressure:s.pressure,demand:regen?1:s.demand,main,house:regen?1:(s.house??100)/100,
+    tap:Number(s.tap===true?100:s.tap)/100,tapOn:!!s.tap&&!s.isolate&&!regen})
+   const tap=net.tap,ro=tap*3,feed=net.feed,v=velocity(feed)
    const re=v*D/nu, de=re/Math.sqrt(2*s.radius)
-   return {tap,ro,waste:ro-tap,feed,v,re,de,radial:rho*v*v/s.radius/psi}
+   return {tap,ro,house:net.house,node:net.node,waste:ro-tap,feed,v,re,de,radial:rho*v*v/s.radius/psi}
+ }
+ // Valve flow during a closure, as a fraction of the starting flow. The
+ // handle moves at constant speed from its present position to s.stop.
+ //   linear  flow falls evenly (textbook ramp)
+ //   ball    flow follows the installed curve of a real ball valve
+ function closing(s){
+   const start=s.valve||s.last||100,stop=s.stop||0,full=flow({...s,valve:start}).feed
+   const at=pct=>pct<=0||!full?0:flow({...s,valve:pct}).feed/full
+   const end=at(stop)
+   if(s.law!=='ball')return {travel:(start-stop)/100,seat:t=>end+(1-end)*Math.max(0,1-t)}
+   const table=Array.from({length:101},(_,i)=>at(start+(stop-start)*i/100))
+   return {travel:(start-stop)/100,seat:t=>{const x=Math.min(1,t)*100,i=Math.min(99,Math.floor(x));return table[i]+(table[i+1]-table[i])*(x-i)}}
  }
  // Characteristics grid. C+ and C- advance exactly one cell per step.
- // Constant upstream pressure, imposed linear flow ramp at the valve.
+ // Constant upstream pressure, imposed flow at the valve.
  function solve(s,volume=0,trace=true){
    const q=flow(s), L=.3048*s.length, n=s.grid||64, dx=L/n, dt=dx/a,
-     T=2*L/a, close=s.closure/1000, v0=q.v, p0=s.pressure*psi,
+     T=2*L/a, ramp=closing(s), close=s.closure/1000*ramp.travel, v0=q.v, p0=s.pressure*psi,
      f=friction(q.re), R=f*dx/(2*D), drop=rho*R*v0*v0,
      // Extend the common chart window for a large, compliant chamber.
      // The lumped pipe inertance and maximum air compliance give a
@@ -622,7 +642,7 @@ const Hydro=(()=>{
        V[i]=(plus[i-1]-minus[i+1])/(2*Z)
      }
      P[0]=p0;V[0]=(p0-minus[1])/Z
-     const seat=v0*Math.max(0,1-t/close),free=plus[n-1]-Z*seat
+     const seat=v0*ramp.seat(t/close),free=plus[n-1]-Z*seat
      P[n]=free;V[n]=seat
      if(volume>0 && v0>0){
        // P = P_free + impedance * (x_new - x_old). The branch takes
@@ -1034,7 +1054,7 @@ const Plant=(()=>{
   h(vx-.286,vx-.222,y,0,.336,s.wear>=1?red:rubber)
   v(vx,y+.16,y+.48,0,.156,brass,8)
   v(vx,y+.44,y+.58,0,.105,chrome)
-  const rot=s.valve?0:-PI/2
+  const rot=(s.valve/100-1)*PI/2
   if(!cycling)box([vx-.275*cos(rot),y+.575,.275*sin(rot)],[1.12,.136,.226],red,rot)
   if(!cycling)v(vx,y+.639,y+.704,0,.104,chrome,6)
   h(-5.22,-4.94,y,0,.254,ink,60);h(-5.24,-5.17,y,0,.264,nickel)
@@ -1121,6 +1141,10 @@ const Plant=(()=>{
   v(tx,7.07,7.16,0,.198,copper)
   route('out',[[x+.54,y,0],[tx,y,0]],0,1,.115,'copper',.21)
   route('house',[[tx,y,0],[tx,7.174,0]],0,1,.12,'copper',.249)
+  // House branch valve. Its lever turns in the plane that faces the viewer.
+  const hy=6.56,turn=(1-s.house/100)*PI/2
+  v(tx,hy-.17,hy+.17,0,.252,brass,8);face(tx,hy,.2,.42,.086,chrome)
+  barrel([tx-.12*sin(turn),hy-.12*cos(turn),.44],[tx+.56*sin(turn),hy+.56*cos(turn),.44],.062,blue,20)
   const roIn=bend([[tx,y,0],[.48,y,0],[.48,ry,0],[1.36,ry,0]],.30)
   tube(roIn,.112,copper)
   h(tx+.172,tx+.287,y,0,.173,brass,8)
@@ -1188,7 +1212,7 @@ const Plant=(()=>{
   v(fx,3.56,3.605,.12,.244,ink)
   v(fx,3.713,3.82,.12,.183,nickel)
   face(fx,3.187,.16,.49,.168,chrome)
-  tube([[fx,3.187,.49],[fx+(s.tap?.42:0),s.tap?3.78:3.94,.49]],.059,chrome)
+  const lift=s.tap/100*.62;tube([[fx,3.187,.49],[fx+.75*sin(lift),3.187+.75*cos(lift),.49]],.059,chrome)
   let tapLine=[[fx,3.74,.12]]
   for(let j=0;j<=52;j++)tapLine.push([fx+(spout-fx)*.5*(1-cos(PI*j/52)),5.16+1.045*sin(PI*j/52),.12])
   tapLine.push([spout,4.52,.12])
@@ -1202,13 +1226,13 @@ const Plant=(()=>{
   route('jet',[[spout,4.399,.12],[spout,1.26,.12]],0,1,.072,'jet',.08)
   if(s.view==='system'){
    tag('¾″ Copper inlet',[left,2.48,0],-.05,-2.65)
-   tag('Main valve',[vx,6.635,0],-.25,1.08)
+   tag('Main valve · '+s.valve+'%',[vx,6.635,0],-.25,1.08)
    tag('Water softener',[x,.427,.78],0,-1.04)
    tag('Brine tank',[bx,.29,1.18],0,-1.02)
-   tag('To house',[tx,7.045,0],-.34,.79)
+   tag('To house · '+s.house+'%',[tx,7.045,0],-.34,.79)
    tag('3-stage reverse osmosis',[3.05,4.91,0],0,1.29)
    tag('Drain',[5.84,.16,-.24],-.44,-.9)
-   tag('¼″ Kitchen tap',[7.74,6.198,.12],-.12,1.01)
+   tag('¼″ Kitchen tap · '+s.tap+'%',[7.74,6.198,.12],-.12,1.01)
    tag('Arrestor',[ac,sy1+.05,.17],.4,-1.37)
   }else if(s.view==='softener'){
    tag('Resin bed',[x-.59,2.52,.8],-1.46,.16)
@@ -1248,8 +1272,11 @@ function supplyUI(){
 function refreshPair(replan=false){
  const source=Hydro.supply(s,s.phase)
  s.pressure=source.pressure
+ stream=Hydro.flow(s)
  if(replan)plan=Hydro.profile(s)
- const both=Hydro.pair(s)
+ // During the replay of a partial closure, show that stroke. Otherwise
+ // preview a full closure from the present position.
+ const both=Hydro.pair(stroke?{...s,...stroke}:s)
  model=both.guard;bare=both.bare
  span=max(model.series.at(-1).t,bare.series.at(-1).t)
 }
@@ -1332,8 +1359,8 @@ function chartDraw(){
  setText('delta',abs(diff)<.05?'Same peak':abs(diff).toFixed(1)+' psi '+(diff>0?'lower':'higher'))
 }
 function exportPair(){
- const headers='time_ms,without_psi,with_psi,gas_ml,supply_psi,feed_gpm,closure_ms,length_ft,chamber_ml,precharge_psig,source,without_peak_psi,with_peak_psi,cycles,without_wear_pct,with_wear_pct,without_life_cycles,with_life_cycles,without_vapor_limit,with_vapor_limit'
- const row=[s.pressure.toFixed(4),model.feed.toFixed(4),s.closure,s.length,s.volume,s.precharge,s.source,bare.peak.toFixed(4),model.peak.toFixed(4),s.cycles,(s.bareWear*100).toFixed(6),(s.wear*100).toFixed(6),Hydro.untilLeak(plan.bare),Hydro.untilLeak(plan.guard),bare.cav,model.cav].join(',')
+ const headers='time_ms,without_psi,with_psi,gas_ml,supply_psi,feed_gpm,closure_ms,length_ft,chamber_ml,precharge_psig,source,without_peak_psi,with_peak_psi,cycles,without_wear_pct,with_wear_pct,without_life_cycles,with_life_cycles,without_vapor_limit,with_vapor_limit,valve_from_pct,valve_to_pct,house_valve_pct,tap_pct,closure_law'
+ const row=[s.pressure.toFixed(4),model.feed.toFixed(4),s.closure,s.length,s.volume,s.precharge,s.source,bare.peak.toFixed(4),model.peak.toFixed(4),s.cycles,(s.bareWear*100).toFixed(6),(s.wear*100).toFixed(6),Hydro.untilLeak(plan.bare),Hydro.untilLeak(plan.guard),bare.cav,model.cav,stroke?stroke.valve:s.valve||s.last,stroke?stroke.stop:0,s.house,s.tap,s.law].join(',')
  const csv=[headers,...Array.from({length:max(bare.series.length,model.series.length)},(_,i)=>{
   let a=bare.series[i],b=model.series[i]
   return [(a||b).t.toFixed(5),a?.p.toFixed(5),b?.p.toFixed(5),b?.gas.toFixed(4),row].join(',')
@@ -1611,7 +1638,7 @@ const Bend=(()=>{
   select('flowPresets',s.tap?-1:presets.indexOf(s.demand))
   all('#flowPresets button').forEach((b,i)=>{
    b.disabled=!!run||s.wear>=1
-   b.onclick=()=>{s.demand=presets[i];s.tap=false;s.regen=false;s.valve=true;s.paused=false;s.cut=true
+   b.onclick=()=>{s.demand=presets[i];s.tap=0;s.house=100;s.regen=false;s.valve=s.last=100;s.paused=false;s.cut=true
     lastRadius=-1;settings(true);notify('House draw '+s.demand+' gpm · kitchen tap closed',1500)}
   })
   all('#sections button').forEach((b,i)=>b.onclick=()=>{s.slice=i;select('sections',i);painted=-1})
@@ -2050,7 +2077,7 @@ const CFD=(()=>{
    syncFields[2]();syncQ();request(false)})
   $('fromFeed').onclick=()=>{
    if(!s.valve||!model.feed){notify('Open the system valve and start a flow first.');return}
-   op.q=round(model.feed*100)/100;syncQ();request(false)
+   op.q=round(stream.feed*100)/100;syncQ();request(false)
   }
   bind('station',i=>{slice=i;l=pick();updateSlice()})
   $('locationBar').oninput=e=>{l=+e.target.value/100;slice=-1;updateSlice()}
@@ -2352,13 +2379,14 @@ const glyphs={
 }
 function icon(k){return '<svg viewBox="0 0 24 24" aria-hidden="true"><path '+(['play','pause','stop'].includes(k)?'fill="currentColor" ':'')+'d="'+glyphs[k]+'"/></svg>'}
 all('i[data-i]').forEach(i=>i.innerHTML=icon(i.dataset.i))
-const initial={cfd:true,pressure:55,source:'city',phase:0,fixed:55,volume:60,precharge:30,tank:20,pump:12,bareWear:0,failedBare:0,failedGuard:0,display:'speed',thread:false,slice:2,fluctuation:1,trail:1,demand:4,closure:50,length:60,radius:1.5,life:10000,view:'system',cut:true,labels:true,valve:true,tap:true,isolate:false,regen:false,removed:-1,wear:0,cycles:0,rate:1,paused:false,n:10000,color:3}
-let s={...initial},model,bare,span,plan,sampleClock=0
+const initial={cfd:true,pressure:55,source:'city',phase:0,fixed:55,volume:60,precharge:30,tank:20,pump:12,bareWear:0,failedBare:0,failedGuard:0,display:'speed',thread:false,slice:2,fluctuation:1,trail:1,demand:4,closure:50,length:60,radius:1.5,life:10000,view:'system',cut:true,labels:true,valve:100,house:100,tap:100,last:100,law:'linear',isolate:false,regen:false,removed:-1,wear:0,cycles:0,rate:1,paused:false,n:10000,color:3}
+let s={...initial},model,bare,span,plan,sampleClock=0,stroke=null,stream
 refreshPair(true)
 const view=$('view'),layer=$('layer'),g=layer.getContext('2d'),chart=$('chart'),cc=chart.getContext('2d')
 Renderer.init($('base'))
 let cam={},W,H,redraw=true,rebuild=true,moving=false,onMove,now=0,last,run=null,replay=null,chartHover=null
 function fit(){
+ if(Live.active()){Live.home();return}
  if(CFD.active()){cam=CFD.camera();redraw=true;return}
  const p=Plant.elbow
  const presets={
@@ -2390,6 +2418,7 @@ function fit(){
 const levelY=()=>6.05
 const project=p=>Renderer.project(p)
 function change(fitView=false){
+ if(Live.active()){rebuild=true;return} // the live lab has its own renderer
  Plant.build(s,!!run);rebuild=false;redraw=true
  if(fitView)fit()
  $('labels').replaceChildren()
@@ -2446,6 +2475,7 @@ function drawLabels(){
   g.beginPath();g.arc(x,y,3.2,0,TAU);g.fill();g.stroke()
  })
 }
+// Share of the present flow that gets through: 1, or less while cycling.
 function opening(){
  if(!s.valve)return 0
  if(!run)return 1
@@ -2453,7 +2483,7 @@ function opening(){
  return t<.54?sat(1-t/.54*model.series.at(-1).t/s.closure):sat((t-.54)/.33)
 }
 function lever(){
- const angle=(opening()-1)*PI/2
+ const angle=(opening()*s.valve/100-1)*PI/2
  const pivot=[-6.15,6.625,0],dir=[cos(angle),0,-sin(angle)],side=[sin(angle),0,cos(angle)]
  const pts=[]
  for(let a of [-.835,.285])for(let b of [-.068,.068])for(let c of [-.113,.113])
@@ -2477,14 +2507,14 @@ function valveSection(){
  gr.addColorStop(0,'#ffffff');gr.addColorStop(.44,'#d3e9fa');gr.addColorStop(1,'#536881')
  dot2d(g,0,0,r*1.07,'#875212');dot2d(g,0,0,r,gr)
  g.beginPath();g.arc(0,0,r,0,TAU);g.clip()
- g.rotate((1-opening())*PI*.5+cam.az*sin(cam.el))
+ g.rotate((1-opening()*s.valve/100)*PI*.5+cam.az*sin(cam.el))
  segment([-r,0],[r,0],.88*r,'#294561')
- segment([-r,0],[r,0],.61*r,opening()>.5?(flowLines.in.cells[116]?dyes[flowLines.in.cells[116]-1][1]:'#00baff'):'#627991')
+ segment([-r,0],[r,0],.61*r,opening()*s.valve>20?(flowLines.in.cells[116]?dyes[flowLines.in.cells[116]-1][1]:'#00baff'):'#627991')
  g.restore()
 }
 let projectionId=0
 function draw(){
- if(!W||!H)return
+ if(!W||!H||Live.active())return
  if(rebuild)change()
  if(redraw){projectionId++;Renderer.render(cam,W,H,moving);redraw=false}
  g.clearRect(0,0,W,H)
@@ -2510,8 +2540,8 @@ let pulses=[],continuous=false
 function clearDye(){Bend.clearThread();pulses=[];continuous=false;$('continuous').setAttribute('aria-pressed',false);Object.values(flowLines).forEach(f=>f.cells.fill(0))}
 function transport(dt){
  const ratio=opening()
- const main=ratio*model.feed/5.05,ro=ratio*model.ro/1.05
- const rate={in:main,bed:main,out:s.regen?0:main,house:s.regen?0:ratio*s.demand/4,brine:s.regen?ratio:0,regenDrain:s.regen?ratio:0}
+ const main=ratio*stream.feed/5.05,ro=ratio*stream.ro/1.05
+ const rate={in:main,bed:main,out:s.regen?0:main,house:s.regen?0:ratio*stream.house/4,brine:s.regen?ratio:0,regenDrain:s.regen?ratio:0}
  const steps=max(1,Math.ceil(dt/.008))
  for(let k=0;k<steps;k++){
   for(let [key,source,time] of network){
@@ -2546,7 +2576,7 @@ function water(){
    const {at,len,t0,t1,width,style,tolerance}=lines[i]
    const bed=style==='bed',fine=bed||style==='filter',jet=style==='jet',pipe=style==='copper'
    const color=style==='waste'?'#6d94b2':s.regen&&['bed','brine'].includes(key)?'#9a76ff':style==='clean'||jet?'#13c8fe':pipe?'#069be7':'#008efb'
-   const size=max(.82,width*scale)
+   const size=max(.82,width*scale*(jet?.3+.7*sqrt(sat(stream.tap/.35)):1))
    let count=max(8,min(240,Math.ceil(len*(s.view==='elbow'?26:9))))
    // Reuse the projected vertices and draw contiguous colors as single strokes.
    let line=lines[i]
@@ -2667,17 +2697,50 @@ function syncRange(r){
 slider($('fixedBox'),'fixed','Fixed pressure',30,90,1,'psi',()=>settings(false))
 $('source').onchange=()=>{s.source=$('source').value;s.phase=0;settings()}
 
+// Valve handles move in 5% detents. Each detent changes the flow at once. The
+// pressure pulse and seal wear follow when the handle comes to rest.
+const handles={valve:'Main',house:'House',tap:'Tap'},dials={}
+let strokeFrom=null,restTimer
+const locked=key=>!!run||(key==='tap'&&(s.regen||s.isolate))||(key==='valve'&&s.wear>=1)||(key==='house'&&s.regen)
+for(const [key,label] of Object.entries(handles))
+ dials[key]=createDial($('dial'+key[0].toUpperCase()+key.slice(1)),{label,value:s[key],onInput:v=>turn(key,v)})
+function turn(key,pct){
+ pct=Valves.snap(pct)
+ if(locked(key)||pct===s[key]){dials[key].set(s[key]);return}
+ if(key==='valve')strokeFrom??=s.valve
+ s[key]=pct;s.paused=false;replay=stroke=null;rebuild=true
+ refreshPair();motion();update();panel();chartDraw()
+ clearTimeout(restTimer);restTimer=setTimeout(atRest,380)
+}
+function atRest(){
+ const from=strokeFrom;strokeFrom=null
+ if(run)return // a stress test started before the handle came to rest
+ if(from===null||s.valve>=from){if(s.valve>=15)s.last=s.valve;settings();return}
+ if(s.valve>=15)s.last=s.valve;else if(from>=15)s.last=from
+ refreshPair(true)
+ stroke={valve:from,stop:s.valve};refreshPair()
+ if(!model.feed){stroke=null;settings();return}
+ replay=0
+ if(!s.valve){
+  s.cycles++;s.wear=min(1,s.wear+model.damage);s.bareWear=min(1,s.bareWear+bare.damage)
+  if(s.bareWear>=1&&!s.failedBare)s.failedBare=s.cycles
+  if(s.wear>=1&&!s.failedGuard)s.failedGuard=s.cycles
+  if(s.wear>=1){fail();return}
+  notify('Closure replay · '+model.peak.toFixed(1)+' psi peak'+(model.cav?' · vapor limit reached':''),2700)
+ }else notify(from+'% → '+s.valve+'% · '+(bare.surge<.5?'almost no pressure pulse, because the flow barely changed':'+'+bare.surge.toFixed(1)+' psi without the arrestor'),3400)
+ update();panel();chartDraw()
+}
 slider($('sliders'),'demand','House demand',0,10,.1,'gpm',()=>settings(false))
 slider($('sliders'),'closure','Valve closure time',5,300,5,'ms',()=>settings(false))
 slider($('sliders'),'volume','Arrestor volume',5,300,5,'mL',()=>settings(true))
 function settings(geometry=false){
- replay=null;refreshPair(true)
+ replay=stroke=null;refreshPair(true)
  if(geometry)rebuild=true
  update();chartDraw();panel();supplyUI()
 }
 function setText(id,value){let el=$(id);if(el&&el.textContent!==value)el.textContent=value}
 function metrics(){
- setText('feed',(opening()*model.feed).toFixed(2));setText('product',(opening()*model.tap).toFixed(2));setText('peak',model.peak.toFixed(1))
+ setText('feed',(opening()*stream.feed).toFixed(2));setText('product',(opening()*stream.tap).toFixed(2));setText('peak',model.peak.toFixed(1))
  const percent=v=>v>=1?'Failed':v===0?'0%':v<.0001?'<0.01%':v>=.9995?'>99.9%':(100*v).toFixed(v<.01?2:1)+'%'
  const compact=v=>!Number.isFinite(v)?'—':v>=1e9?(v/1e9).toPrecision(3)+'B':v>=1e6?(v/1e6).toPrecision(3)+'M':format(v)
  for(const [id,value] of [['wear',s.wear],['bareWear',s.bareWear]]){
@@ -2691,8 +2754,8 @@ function metrics(){
  setText('startGas',model.gasStart.toFixed(1)+' mL')
  setText('minGas',model.gasMin.toFixed(1)+' mL')
  setText('surge','+'+model.surge.toFixed(1)+' psi')
- setText('roFeed',((s.valve?1:0)*model.ro).toFixed(2)+' gpm')
- setText('roWaste',((s.valve?1:0)*model.waste).toFixed(2)+' gpm')
+ setText('roFeed',((s.valve?1:0)*stream.ro).toFixed(2)+' gpm')
+ setText('roWaste',((s.valve?1:0)*stream.waste).toFixed(2)+' gpm')
  setText('count',format(s.cycles)+(s.cycles===1?' cycle':' cycles'))
  setText('use',$('wear').textContent)
  setText('left',model.damage?compact(Hydro.untilLeak(plan.guard,s.wear)):'No surge')
@@ -2700,12 +2763,10 @@ function metrics(){
 function update(){
  $('fixedBox').hidden=s.source!=='fixed';$('supplyLive').hidden=s.source==='fixed'
  $('source').value=s.source;$('source').disabled=!!run
- for(let id of ['valve','tap']){
-  let el=$(id),open=s[id]
-  el.setAttribute('aria-checked',open)
-  el.querySelector('small').textContent=id==='tap'&&(s.regen||s.isolate)?'Isolated':id==='valve'&&run?'Cycling':open?'Open':'Closed'
-  el.disabled=!!run||(id==='tap'&&(s.regen||s.isolate))||(id==='valve'&&s.wear>=1)
- }
+ for(const key of Object.keys(handles)){dials[key].set(s[key]);dials[key].disable(locked(key))}
+ const clear=Hydro.flow({...s,valve:100}).feed,share=clear?100*stream.feed/clear:0
+ setText('valveNote',run?'The test is cycling the main valve.':!s.valve?'Main valve shut. The graph previews a closure from '+s.last+'%.':!clear?'Open the house valve or the tap to start a flow.':
+  s.valve===100?'Drag a dial, or drag a handle in the 3D view.':'Main valve at '+s.valve+'% passes '+(share>99.4&&share<100?'over 99':round(share))+'% of full flow.')
  all('input[type=range]:not(.solverRange):not(#locationBar)').forEach(i=>{syncRange(i);i.disabled=!!run||(s.regen&&i.id==='demand')})
  $('pause').innerHTML='<i>'+icon(s.paused?'play':'pause')+'</i>'+(s.paused?'Resume':'Pause')
  $('run').innerHTML='<i>'+icon(run?'stop':'play')+'</i>'+(run?'Stop test':'Run stress test')
@@ -2731,7 +2792,8 @@ function update(){
 
 }
 function panel(){
- const d=$('detail');CFD.mount()
+ const d=$('detail');CFD.mount();Live.mount()
+ if(Live.active()){d.hidden=true;d.replaceChildren();view.classList.remove('focus','bend','magnify');return}
  if(CFD.active()){d.hidden=true;d.replaceChildren();view.classList.remove('focus','bend','magnify');return}
  d.hidden=s.view==='system';view.classList.toggle('focus',!d.hidden);view.classList.toggle('bend',s.view==='elbow')
  if(d.hidden){d.replaceChildren();return}
@@ -2743,7 +2805,7 @@ function panel(){
   d.innerHTML='<h2>Piston arrestor</h2><p>Blue water pushes the piston down, compressing the green air pocket. Move across the graph to scrub through the stroke.</p>'+
     row('Capacity',s.volume+' mL')+row('Precharge',s.precharge+' psi')+row('Air at rest','','startGas')+row('At peak pressure','','minGas')+row('Air now','','gasNow')+act('previewPulse','Replay closure')
   $('previewPulse').disabled=!!run||!s.valve||!model.feed
-  $('previewPulse').onclick=()=>{s.paused=false;replay=0;update();notify('Slow motion · one sample, no added wear',1800)}
+  $('previewPulse').onclick=()=>{s.paused=false;if(stroke){stroke=null;refreshPair()}replay=0;update();notify('Slow motion · one sample, no added wear',1800)}
   metrics()
  }
  if(s.view==='softener'){
@@ -2754,7 +2816,7 @@ function panel(){
  if(s.view==='ro'){
   const stage=['Sediment','Carbon','RO membrane']
   d.innerHTML='<h2>'+(s.isolate?'RO isolated':'Reverse osmosis')+'</h2><p>'+(s.isolate?(s.removed>=0?stage[s.removed]+' housing lowered. Fit a fresh cartridge before restoring flow.':'Both shutoffs are closed and pressure is relieved in this demo. Select a housing to lower it.'):'Sediment and carbon prefilters protect the membrane. It splits water between the tap and the reject drain.')+'</p>'+
-   (s.isolate?(s.removed>=0?act('refit','Fit new cartridge'):'<div class="series" id="remove"><button>Sediment</button><button>Carbon</button><button>RO</button></div>'):row('Feed',(flow*model.ro).toFixed(2)+' gpm','roFeed')+row('To drain',(flow*model.waste).toFixed(2)+' gpm','roWaste'))+act('iso',s.isolate?'Restore flow':'Isolate for service')
+   (s.isolate?(s.removed>=0?act('refit','Fit new cartridge'):'<div class="series" id="remove"><button>Sediment</button><button>Carbon</button><button>RO</button></div>'):row('Feed',(flow*stream.ro).toFixed(2)+' gpm','roFeed')+row('To drain',(flow*stream.waste).toFixed(2)+' gpm','roWaste'))+act('iso',s.isolate?'Restore flow':'Isolate for service')
   $('iso').disabled=!!run||s.removed>=0||s.regen
   $('iso').onclick=()=>{s.isolate=!s.isolate;settings(true)}
   all('#remove button').forEach((b,i)=>b.onclick=()=>{s.removed=i;settings(true)})
@@ -2769,12 +2831,12 @@ function panel(){
  }
 }
 function takeView(k){
- if(k==='elbow'&&run){notify('Stop the seal test before opening the isolated elbow.');return}
+ if((k==='elbow'||k==='live')&&run){notify('Stop the seal test before leaving the house system.');return}
  if(s.view==='elbow'&&k!=='elbow'){s.cfd=true}
  if(k!==s.view)$('detail').scrollTop=0
- const before=CFD.active()
+ const before=CFD.active()||Live.active()
  s.view=k;if(k==='elbow'||k==='chamber')s.cut=true;notify('');panel();update();change(true)
- if(before&&!CFD.active()){supplyUI();chartDraw()}
+ if(before&&!CFD.active()&&!Live.active()){supplyUI();chartDraw()}
  if(k==='elbow'&&s.cfd)$('cfdControls').scrollTop=0
 }
 all('#views button').forEach(b=>b.onclick=()=>{if(b.dataset.v==='elbow'&&!run)s.cfd=true;takeView(b.dataset.v)})
@@ -2798,26 +2860,13 @@ $('clear').onclick=()=>{clearDye();update();notify('Dye cleared',1200)}
 $('tag').onclick=()=>{s.labels=!s.labels;update()}
 $('cut').onclick=()=>{s.cut=!s.cut;rebuild=true;update()}
 $('pause').onclick=()=>{s.paused=!s.paused;CFD.syncPause();update()}
-$('tap').onclick=()=>{s.tap=!s.tap;settings(true)}
 function fail(){
- run=null;replay=null;s.wear=1;s.valve=false;rebuild=true
+ run=null;replay=stroke=null;refreshPair();s.wear=1;s.valve=0;rebuild=true
  notify('Protected seal leaked after '+format(s.failedGuard)+' cycles. Main valve shut.',5700)
  panel();update();chartDraw()
 }
-$('valve').onclick=()=>{
- s.valve=!s.valve;s.paused=false
- replay=!s.valve&&model.feed?0:null
- if(replay!==null){
-  s.cycles++;s.wear=min(1,s.wear+model.damage);s.bareWear=min(1,s.bareWear+bare.damage)
-  if(s.bareWear>=1&&!s.failedBare)s.failedBare=s.cycles
-  if(s.wear>=1&&!s.failedGuard)s.failedGuard=s.cycles
-  if(s.wear>=1){fail();return}
-  notify('Closure replay · '+model.peak.toFixed(1)+' psi peak'+(model.cav?' · vapor limit reached':''),2700)
- }
- rebuild=true;update();panel();chartDraw()
-}
 function replaceSeal(){
- s.cycles=s.wear=s.bareWear=s.failedBare=s.failedGuard=0;s.valve=true;replay=null
+ s.cycles=s.wear=s.bareWear=s.failedBare=s.failedGuard=0;s.valve=s.last=100;replay=null
  settings(true);notify('Both seals replaced · main valve open')
 }
 $('replace').onclick=replaceSeal
@@ -2833,7 +2882,8 @@ $('run').onclick=()=>{
  const guardAt=Hydro.untilLeak(plan.guard,s.wear),bareAt=Hydro.untilLeak(plan.bare,s.bareWear)
  const target=min(s.n||Infinity,max(guardAt,bareAt))
  if(!Number.isSafeInteger(target)){notify('Increase flow or shorten closure time to see a failure.');return}
- s.paused=false;replay=null
+ s.paused=false;if(stroke){stroke=null;refreshPair()}
+ replay=null
  run={target,elapsed:0,initial:s.cycles,wear:s.wear,bareWear:s.bareWear,guardAt,bareAt,duration:s.n===1000?3.4:7}
  rebuild=true;update();panel();notify('Both seals receive the same supply sequence.',2100)
 }
@@ -2851,14 +2901,14 @@ function progress(dt){
   else{metrics();chartDraw()}
  }else if(replay!==null){
   replay+=dt
-  if(replay>=2.6){replay=null;update()}
+  if(replay>=2.6){replay=null;if(stroke){stroke=null;refreshPair()}update()}
   chartDraw()
  }
 }
 $('reset').onclick=()=>{
- const keep=CFD.active()
- s={...initial};CFD.mount();CFD.load();clearDye();Object.values(flowLines).forEach(f=>f.phase=0)
- replay=run=null;now=0;settings();takeView(keep?'elbow':'system');chartDraw()
+ const keep=Live.active()?'live':CFD.active()?'elbow':'system'
+ s={...initial};CFD.mount();CFD.load();if(keep==='live')Live.load();clearDye();Object.values(flowLines).forEach(f=>f.phase=0)
+ replay=run=null;now=0;strokeFrom=null;clearTimeout(restTimer);settings();takeView(keep);chartDraw()
 }
 chart.onpointermove=e=>{chartHover=e.offsetX;chartDraw()}
 chart.onpointerleave=()=>{chartHover=null;$('tip').hidden=true;chartDraw()}
@@ -2869,8 +2919,9 @@ function showDialog(title,html){
  $('modal').scrollTop=0
 }
 function showSettings(){
- showDialog('Model settings','<p>Each short pressure pulse uses one snapshot of the supply. Pipe length changes the return time of the reflected wave.</p><div id="advancedFields"></div><p id="timing"></p><h3>Example seal</h3><p>This reference life sets the number of cycles to a simulated leak under a 100 psi surge. There is no measured material curve here. Changing it applies to future cycles and preserves accumulated wear.</p><button class="wide blue" id="done">Done</button>')
+ showDialog('Model settings','<p>Each short pressure pulse uses one snapshot of the supply. Pipe length changes the return time of the reflected wave.</p><div class="sourceBox"><label for="law">Flow during closure</label><select id="law"><option value="linear">Falls evenly</option><option value="ball">Real ball valve</option></select></div><p>A real ball valve passes nearly full flow until the last part of its travel. The water then stops in a fraction of the closure time, so the pressure peak is higher.</p><div id="advancedFields"></div><p id="timing"></p><h3>Example seal</h3><p>This reference life sets the number of cycles to a simulated leak under a 100 psi surge. There is no measured material curve here. Changing it applies to future cycles and preserves accumulated wear.</p><button class="wide blue" id="done">Done</button>')
  function refresh(){settings();setText('timing','Wave speed '+format(round(Hydro.a))+' m/s · round trip '+model.period.toFixed(1)+' ms. The Type L line has a 0.785″ bore and a 0.045″ wall.')}
+ $('law').value=s.law;$('law').onchange=e=>{s.law=e.target.value;refresh()}
  slider($('advancedFields'),'length','Upstream copper length',10,120,5,'ft',refresh)
  slider($('advancedFields'),'life','Life at +100 psi',1000,100000,1000,'cycles',refresh)
  slider($('advancedFields'),'precharge','Arrestor precharge',5,75,5,'psi',refresh)
@@ -2885,7 +2936,9 @@ const sealNotes='<h3>What the leak means</h3><p>Each cycle closes the inlet, the
 $('info').onclick=()=>showDialog('Seal stress test',sealNotes+'<p>Select the settings icon beside Flow controls to change the pipe length or assumed life. Use Replace seals for a fresh comparison.</p>')
 $('advanced').onclick=showSettings
 $('guide').onclick=()=>showDialog('Hydro Lab guide',
- '<h3>Three experiments to try</h3><div id="lessons"><button data-go="elbow">Explore a 90° turn</button><button data-go="chamber">Replay water hammer</button><button data-go="softener">Trace the resin bed</button></div><p>Elbow CFD solves a separate section of pipe on your device. Choose Spin to see the direction of rotation, then Replay after the calculation finishes. Share creates a public link that opens your setup.</p>'+
+ '<h3>Experiments to try</h3><div id="lessons"><button data-go="live">Open the live valve</button><button data-go="elbow">Explore a 90° turn</button><button data-go="chamber">Replay water hammer</button><button data-go="softener">Trace the resin bed</button></div><p>Elbow CFD solves a separate section of pipe on your device. Choose Spin to see the direction of rotation, then Replay after the calculation finishes. Share creates a public link that opens your setup.</p>'+
+ '<h3>Live valve</h3><p>Your graphics card solves the flow in 3D as you turn a ball, gate or butterfly valve. Drag the red handle, use the dial, or press [ and ] to close or open by 5%. Speed, Vortices, Pressure and Ink show the same water in four ways. Seven missions point out what to look for. Method lists the assumptions.</p>'+
+ '<h3>Turn the house valves</h3><p>The main valve, the house branch and the kitchen tap each move in 5% steps. Use the dials, or drag a handle in the 3D view. Tap the main valve or faucet handle to shut or reopen it. Halfway open, a ball valve still passes about 97% of full flow, so the first half of a closure makes almost no pressure pulse. Close from 50% and most of the hammer appears.</p>'+
  '<h3>Compare closures</h3><p>Orange is the unprotected inlet. Blue is the same valve with a piston arrestor. Try changing chamber size or selecting Arrestor to replay one closure. Air volume at operating pressure is smaller than nominal capacity when the supply exceeds precharge. Small chambers can move a peak later or even increase it. Gas follows absolute pressure times volume to the power 1.4 during a pulse. A fully extended piston cannot give back any more water. The model omits piston mass, seal friction, connector losses and gas heat transfer during the surge.</p>'+
  '<h3>City and well water</h3><p>The city preset is an illustrative 50–60 psi waveform. The well presets model a constant-output pump filling an isothermal pressure tank. A 40/60 switch starts the pump at 40 psi and stops it at 60 psi. Tank precharge is 2 psi below cut-in in this example. One pump cycle uses demand at midrange pressure. The supply display runs at 8× before playback speed is applied. It holds during a manual shutoff, a replay or chart inspection. During batch tests the trace is a representative sample. The slow supply trend is separate from the millisecond valve wave.</p>'+
  '<h3>Elbow CFD</h3><p>The 3D solver isolates the elbow from the whole-house model. Set an inlet rate or copy the current feed. The section, arrows, pressure and speed graph are sampled from a lattice Boltzmann calculation. Use Method for resolution and assumptions. Tracer speed changes only the animation. Select Illustration for a separate demonstration with synthetic eddies.</p>'+
@@ -2893,15 +2946,15 @@ $('guide').onclick=()=>showDialog('Hydro Lab guide',
  '<h3>Trace a drop</h3><p>Pick a color and select Inject dye. Send a second color after it. The ∞ button starts a continuous dye feed. Switch colors while it runs or select ∞ again to flush the lines with clear water. Try 0.25× in Elbow view. The pulses are virtual tags following water, including the water that becomes permeate. They do not predict whether real food coloring crosses a membrane.</p>'+
  '<h3>Follow the plumbing</h3><p>Water enters through ¾″ Type L copper, travels down through resin, then up a center tube. Softened water splits between House demand and a tankless kitchen RO branch. Softener view can show the brine draw phase of regeneration. The purple brine stream and separate drain are schematic. Returning to service restores normal flow.</p>'+
  '<p>RO filters shows sediment, carbon and a spiral membrane. Isolate the branch to lower a housing and fit a cartridge. The model combines service shutoffs and venting into one action. Choose Restore flow afterwards. The ¼″ product line feeds a gooseneck tap. The glass stays at a fixed level for the demonstration.</p>'+
- '<h3>Try a slower valve</h3><p>At the default settings, close the main valve once. Compare the chart at 50 ms and 150 ms. A slow closure lets reflected waves return before the valve finishes closing. Hover over the trace for each pressure or download it as a CSV.</p>'+
- '<p>Main valve closures count toward wear. Accelerated tests repeat the same closure and a slow reopening. Each animated wave represents a sample cycle. The two seals receive the same repeating sequence of 24 pressures sampled across the supply cycle, or one pressure in fixed mode. Each batch starts at the beginning of that sequence. The wear of each failed seal stops at 100%. The other test continues independently. Life shows the simulated cycles from new, while wear includes prior batches. Replace both seals for a clean comparison. Tap changes set demand only. The chart previews an inlet closure at the selected open flow, even while the main valve is closed.</p>'+
- '<details><summary>Pressure model and limits</summary><p>One-dimensional method of characteristics with 64 cells and Δt = Δx/a. Within each closure the source is held fixed, inlet-valve flow falls linearly to zero, and Darcy friction uses a steady friction factor with instantaneous signed velocity squared. Copper roughness is 1.5 µm. The initial pressure gradient accounts for feed friction. Pipe-wall elasticity sets a ≈ 1,276 m/s with water at 20 °C, bulk modulus 2.19 GPa and copper modulus 110 GPa.</p>'+
+ '<h3>Try a slower valve</h3><p>At the default settings, close the main valve once. Compare the chart at 50 ms and 150 ms. A slow closure lets reflected waves return before the valve finishes closing. Hover over the trace for each pressure or download it as a CSV. Then open Model settings and choose Real ball valve. At 150 ms the unprotected peak rises from about 89 to 171 psi, because the water stops only in the last part of the handle travel.</p>'+
+ '<p>Main valve closures count toward wear. Accelerated tests repeat the same closure and a slow reopening. Each animated wave represents a sample cycle. The two seals receive the same repeating sequence of 24 pressures sampled across the supply cycle, or one pressure in fixed mode. Each batch starts at the beginning of that sequence. The wear of each failed seal stops at 100%. The other test continues independently. Life shows the simulated cycles from new, while wear includes prior batches. Replace both seals for a clean comparison. Partial closures replay on the chart but do not add wear. House and tap changes set demand only. The chart previews an inlet closure at the selected open flow, even while the main valve is closed.</p>'+
+ '<details><summary>Pressure model and limits</summary><p>One-dimensional method of characteristics with 64 cells and Δt = Δx/a. Within each closure the source is held fixed, inlet-valve flow falls linearly to zero unless you choose Real ball valve in Model settings, and Darcy friction uses a steady friction factor with instantaneous signed velocity squared. Copper roughness is 1.5 µm. The initial pressure gradient accounts for feed friction. Pipe-wall elasticity sets a ≈ 1,276 m/s with water at 20 °C, bulk modulus 2.19 GPa and copper modulus 110 GPa.</p>'+
  '<p>A closure faster than 2L/a approaches the Joukowsky rise ρaΔv. Negative gauge pressure is possible. If the valve reaches −14.35 psi gauge, the plot stops near vapor pressure at sea level. Cavity collapse is outside the model. Only the initial surge contributes to illustrative wear.</p>'+
  '<p>House demand is prescribed. Tap flow is an example linear pressure relation of 0.35 gpm at 60 psi, zero at 10 psi, with one-third RO recovery. The pulse model excludes downstream transients, device pressure losses, pump transients, support motion, trapped air outside the arrestor and seal mechanics. Speeds, travel times, pipe widths, and equipment sizes in the drawing are scaled for visibility.</p></details>'+
  '<details><summary>How flow turns</summary><p>At the elbow the pressure is higher toward the outside. A useful order-of-magnitude estimate across the bore is ρv²D/R. The Dean number here is Re√(D/2R), with Re = vD/ν. The indicated regime uses straight-pipe guideposts at Reynolds numbers 2,300 and 4,000. A bend shifts transition. The kinematic field combines an axial profile, outer-wall skew, paired crossflow and traveling disturbances that fade at the wall. It is a schematic of secondary flow. It does not resolve turbulence or predict local damage. These approximations apply to Illustration. The CFD tab computes its own field.</p></details>'+
  '<details><summary>Seal life and failure</summary>'+sealNotes+'</details>'+
- '<details><summary>Controls and reference reading</summary><p>Drag to orbit, shift-drag to pan, scroll or pinch to zoom. The target button fits the view. With the scene focused use arrow keys and + or −. Escape exits the expanded view.</p>'+
- '<p><a href="https://www.epa.gov/system/files/documents/2023-08/ws-homes-TRM-12-ServiceWaterPressureTechSheet.pdf" target="_blank" rel="noopener">EPA service pressure guidance</a><br><a href="https://www.amtrol.com/welltanksupport/" target="_blank" rel="noopener">Well tank precharge</a><br><a href="https://docs.aft.com/impulse10-product-help/AFT-Impulse10-Product-Help.pdf#page=334" target="_blank" rel="noopener">Gas accumulator theory</a><br><a href="https://www.mech.kth.se/thesis/2008/lic/lic_2008_fredrik_hellstrom.pdf#page=49" target="_blank" rel="noopener">Time-averaged and instantaneous bend flow, §5.1.2</a><br><a href="https://journals.aps.org/prfluids/abstract/10.1103/ztyq-qk1r" target="_blank" rel="noopener">Bend flow and swirl switching</a><br><a href="https://www.copper.org/publications/pub_list/pdf/copper_tube_handbook.pdf#page=67" target="_blank" rel="noopener">Copper Tube Handbook, Table 14.2b</a><br><a href="https://www.waterhammer.com/concept/equation" target="_blank" rel="noopener">Joukowsky pressure rise</a><br><a href="https://www.mdpi.com/2076-3417/10/8/2683" target="_blank" rel="noopener">Elastic pipe wave speed</a><br><a href="https://www.parker.com/literature/O-Ring%20Division%20Literature/Section%20X.pdf#page=3" target="_blank" rel="noopener">Parker on seal extrusion</a><br><a href="https://www.culligan.com/blog/how-do-water-softeners-work" target="_blank" rel="noopener">Culligan on resin and brine</a><br><a href="https://www.epa.gov/watersense/point-use-reverse-osmosis-systems" target="_blank" rel="noopener">EPA on reverse osmosis</a><br><a href="https://www.sciencedirect.com/science/article/pii/S0045793022000822" target="_blank" rel="noopener">Vortices in a 90° bend</a></p></details>'+
+ '<details><summary>Controls and reference reading</summary><p>Drag to orbit, shift-drag to pan, scroll or pinch to zoom. The target button fits the view. With the scene focused use arrow keys and + or −. In the live valve, [ and ] turn the handle by 5%. On a focused dial, arrows move 5%, Page Up and Page Down move 25%, Home shuts and End opens. Escape exits the expanded view.</p>'+
+ '<p><a href="https://www.epa.gov/system/files/documents/2023-08/ws-homes-TRM-12-ServiceWaterPressureTechSheet.pdf" target="_blank" rel="noopener">EPA service pressure guidance</a><br><a href="https://www.amtrol.com/welltanksupport/" target="_blank" rel="noopener">Well tank precharge</a><br><a href="https://docs.aft.com/impulse10-product-help/AFT-Impulse10-Product-Help.pdf#page=334" target="_blank" rel="noopener">Gas accumulator theory</a><br><a href="https://www.mech.kth.se/thesis/2008/lic/lic_2008_fredrik_hellstrom.pdf#page=49" target="_blank" rel="noopener">Time-averaged and instantaneous bend flow, §5.1.2</a><br><a href="https://journals.aps.org/prfluids/abstract/10.1103/ztyq-qk1r" target="_blank" rel="noopener">Bend flow and swirl switching</a><br><a href="https://www.copper.org/publications/pub_list/pdf/copper_tube_handbook.pdf#page=67" target="_blank" rel="noopener">Copper Tube Handbook, Table 14.2b</a><br><a href="https://www.waterhammer.com/concept/equation" target="_blank" rel="noopener">Joukowsky pressure rise</a><br><a href="https://www.mdpi.com/2076-3417/10/8/2683" target="_blank" rel="noopener">Elastic pipe wave speed</a><br><a href="https://www.parker.com/literature/O-Ring%20Division%20Literature/Section%20X.pdf#page=3" target="_blank" rel="noopener">Parker on seal extrusion</a><br><a href="https://www.culligan.com/blog/how-do-water-softeners-work" target="_blank" rel="noopener">Culligan on resin and brine</a><br><a href="https://www.epa.gov/watersense/point-use-reverse-osmosis-systems" target="_blank" rel="noopener">EPA on reverse osmosis</a><br><a href="https://www.sciencedirect.com/science/article/pii/S0045793022000822" target="_blank" rel="noopener">Vortices in a 90° bend</a><br><a href="https://neutrium.net/articles/fluid-flow/pressure-loss-from-fittings-excess-head-k-method/" target="_blank" rel="noopener">Valve loss coefficients</a></p></details>'+
  '<p>Educational model only. Use measured data and equipment documentation for real pressure limits or service work.</p>')
 $('content').addEventListener('click',e=>{
  const dest=e.target.closest('button[data-go]')?.dataset.go
@@ -2922,16 +2975,37 @@ function zoom(f,x=cam.cx,y=cam.cy){
  const scale=sat(cam.scale*f,cam.home*.48,cam.home*6.5)
  cam.cx=x+(cam.cx-x)*scale/cam.scale;cam.cy=y+(cam.cy-y)*scale/cam.scale;cam.scale=scale;motion()
 }
-$('plus').onclick=()=>zoom(1.26);$('minus').onclick=()=>zoom(1/1.26);$('fit').onclick=fit
+$('plus').onclick=()=>(Live.active()?Live:{zoom}).zoom(1.26);$('minus').onclick=()=>(Live.active()?Live:{zoom}).zoom(1/1.26);$('fit').onclick=fit
 $('full').onclick=()=>{const expanded=view.classList.toggle('expanded');$('full').setAttribute('aria-pressed',expanded)
  $('full').title=expanded?'Exit expanded view':'Expand 3D view';$('full').setAttribute('aria-label',$('full').title)
  document.body.style.overflow=expanded?'hidden':''}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&view.classList.contains('expanded')&&!$('modal').open)$('full').click()})
-layer.onwheel=e=>{e.preventDefault();zoom(Math.exp(-sat(e.deltaY,-200,200)*.00145),e.offsetX,e.offsetY)}
-let pointers=new Map()
-layer.onpointerdown=e=>{pointers.set(e.pointerId,[e.offsetX,e.offsetY,0]);layer.setPointerCapture(e.pointerId)}
+layer.onwheel=e=>{e.preventDefault();const key=gripAt(e.offsetX,e.offsetY)
+ if(key){turn(key,s[key]-handleNotch(e)*5);return}
+ zoom(Math.exp(-sat(e.deltaY,-200,200)*.00145),e.offsetX,e.offsetY)}
+let pointers=new Map(),held=null
+const handleNotch=wheelNotch()
+// Handles you can grab in the house view: drag to turn, tap to shut or reopen.
+const grips={valve:[-6.15,6.5,0],house:[-.22,6.56,.44],tap:[6.88,3.4,.48]}
+function gripAt(x,y){
+ if(s.view==='elbow')return null
+ for(const [key,p] of Object.entries(grips)){
+  if(key!=='valve'&&!['system','softener','ro'].includes(s.view))continue
+  const q=project(p);if(hypot(q[0]-x,q[1]-y)<max(19,cam.scale*.46))return key
+ }
+ return null
+}
+layer.onpointerdown=e=>{pointers.set(e.pointerId,[e.offsetX,e.offsetY,0]);layer.setPointerCapture(e.pointerId)
+ const key=pointers.size===1&&gripAt(e.offsetX,e.offsetY)
+ held=key?{key,id:e.pointerId,x:e.offsetX,y:e.offsetY,from:s[key],used:false}:null}
 layer.onpointermove=e=>{
- if(!pointers.has(e.pointerId))return
+ if(!pointers.has(e.pointerId)){layer.style.cursor=gripAt(e.offsetX,e.offsetY)?'ns-resize':'';return}
+ if(held?.id===e.pointerId){
+  const clicks=round((held.y-e.offsetY+e.offsetX-held.x)/9)
+  if(clicks)held.used=true
+  if(held.used)turn(held.key,held.from+clicks*5)
+  return
+ }
  const [x,y,dist]=pointers.get(e.pointerId),dx=e.offsetX-x,dy=e.offsetY-y
  if(pointers.size>1){
   let [a,b]=[...pointers].find(([i])=>i!==e.pointerId)[1]
@@ -2942,14 +3016,10 @@ layer.onpointermove=e=>{
 }
 layer.oncontextmenu=e=>e.preventDefault()
 layer.onpointerup=e=>{
- let a=pointers.get(e.pointerId);pointers.delete(e.pointerId)
- if(!a||a[2]>3||pointers.size||s.view==='elbow')return
- for(let [p,id] of [[[-6.15,6.43,0],'valve'],[[6.88,3.27,.48],'tap']]){
-  let q=project(p)
-  if(hypot(q[0]-a[0],q[1]-a[1])<max(19,cam.scale*.49)){$(id).click();break}
- }
+ pointers.delete(e.pointerId)
+ if(held?.id===e.pointerId){const {key,used}=held;held=null;if(!used)turn(key,s[key]?0:key==='valve'?s.last:100)}
 }
-layer.onpointercancel=layer.onlostpointercapture=e=>pointers.delete(e.pointerId)
+layer.onpointercancel=layer.onlostpointercapture=e=>{pointers.delete(e.pointerId);if(held?.id===e.pointerId)held=null}
 layer.onkeydown=e=>{
  if(['+','=','-'].includes(e.key))zoom(e.key==='-'?.8:1.25)
  else if(e.key.startsWith('Arrow')){
@@ -2968,6 +3038,7 @@ function onResize(){
 }
 let lastFrame=0
 function tick(ms){
+ if(Live.active()){last=ms;lastFrame=performance.now();Live.tick(ms);return}
  const dt=min(.65,(ms-(last||ms))/1000)*s.rate;last=ms;lastFrame=performance.now()
  if(CFD.active()){if(!s.paused&&!$('modal').open)CFD.advance(dt/s.rate);paintNow();return}
  if(!s.paused&&!$('modal').open){
@@ -2993,7 +3064,7 @@ function safeDraw(fn){
  }
 }
 function frame(ms){
- if(ms-lastFrame>=22)safeDraw(()=>tick(ms))
+ if(Live.active()||ms-lastFrame>=22)safeDraw(()=>tick(ms))
  requestAnimationFrame(frame)
 }
 document.addEventListener('visibilitychange',()=>{last=0;safeDraw(onResize)})
@@ -3010,25 +3081,32 @@ const inputRanges={
  life:[1000,100000,1000],precharge:[5,75,5],tank:[10,100,5],pump:[12,25],
  radius:[1,2.5,.1],slice:[0,3],fluctuation:[0,2,.1],trail:[.4,2.5,.1],color:[0,5]
 }
-const menuValues={source:['fixed','city','well30','well40'],display:['speed','noise','pressure'],rate:[.25,1,2],n:[0,1000,10000]}
-const bits=['tap','isolate','regen','thread','labels','cut','valve']
+const menuValues={source:['fixed','city','well30','well40'],display:['speed','noise','pressure'],rate:[.25,1,2],n:[0,1000,10000],law:['linear','ball']}
+const bits=['isolate','regen','thread','labels','cut']
+// Older links stored 0 or 1 for these. New links store percent open.
+const openings=['valve','house','tap']
 function sharedLink(){
  const base='https://marekbabala.github.io/hydro-lab/'
- const name=CFD.active()?'cfd':s.view==='elbow'?'illustration':s.view
+ const name=Live.active()?'live':CFD.active()?'cfd':s.view==='elbow'?'illustration':s.view
  const p=new URLSearchParams()
- if(CFD.active()){
-  for(const [k,v] of Object.entries(CFD.values()))p.set(k,v)
+ if(CFD.active()||Live.active()){
+  for(const [k,v] of Object.entries((CFD.active()?CFD:Live).values()))p.set(k,v)
   if(!s.labels)p.set('labels',0)
   if(!s.cut)p.set('cut',0)
  }else{
-  for(const k of [...Object.keys(inputRanges),...Object.keys(menuValues),...bits]){
+  for(const k of [...Object.keys(inputRanges),...Object.keys(menuValues),...openings,...bits]){
    if(s[k]!==initial[k])p.set(k,typeof s[k]==='boolean'?+s[k]:s[k])
   }
  }
- return base+(name==='system'&&!p.size?'':'#'+name+(p.size?'?'+p.toString():''))
+ return base+'#'+name+(p.size?'?'+p.toString():'')
 }
 function restoreInputs(){
  const [name,args]=location.hash.slice(1).split('?'),p=new URLSearchParams(args)
+ // The live valve is the front door where the device can run it.
+ if((!name||name==='live')&&Live.available()){
+  s.view='live';s.labels=p.get('labels')!=='0';s.cut=p.get('cut')!=='0';Live.load(p);return
+ }
+ if(name==='live')notify('This device cannot run the live valve, so here is the house system.',6000)
  if(!['system','cfd','elbow','illustration','softener','ro','seal','chamber'].includes(name))return
  if(name==='elbow'||name==='cfd'){
   s.view='elbow';s.cfd=true;s.labels=p.get('labels')!=='0';s.cut=p.get('cut')!=='0';CFD.load(p);return
@@ -3042,6 +3120,11 @@ function restoreInputs(){
   const v=list.find(x=>String(x)===p.get(k));if(v!==undefined)s[k]=v
  }
  for(const k of bits)if(p.has(k))s[k]=p.get(k)==='1'
+ for(const k of openings){
+  const v=p.get(k)
+  if(v!==null&&v!==''&&Number.isFinite(+v))s[k]=v==='1'?100:Valves.snap(+v)
+ }
+ s.last=s.valve||100
  refreshPair(true)
 }
 $('share').onclick=()=>{
@@ -3049,7 +3132,7 @@ $('share').onclick=()=>{
  showDialog('Share this experiment',
   '<p>Anyone with this link can open the public lab. It restores this view and its input settings, then starts a fresh experiment. Tests, replay frames and dye history stay on this device.</p>'+
   '<input type="text" id="urlInput" aria-label="Experiment URL" readonly><button class="wide blue" id="copyLink">Copy link</button>'+
-  '<h3>Quick links</h3><p><a href="https://marekbabala.github.io/hydro-lab/" target="_blank" rel="noopener">Complete water system</a><br><a href="https://marekbabala.github.io/hydro-lab/#cfd?map=2" target="_blank" rel="noopener">3D elbow · Spin at 5 gpm</a><br><a href="https://marekbabala.github.io/hydro-lab/#chamber?source=well40" target="_blank" rel="noopener">Arrestor · 40/60 well pump</a></p>')
+  '<h3>Quick links</h3><p><a href="https://marekbabala.github.io/hydro-lab/#live" target="_blank" rel="noopener">Live valve</a><br><a href="https://marekbabala.github.io/hydro-lab/#system" target="_blank" rel="noopener">Complete water system</a><br><a href="https://marekbabala.github.io/hydro-lab/#cfd?map=2" target="_blank" rel="noopener">3D elbow · Spin at 5 gpm</a><br><a href="https://marekbabala.github.io/hydro-lab/#chamber?source=well40" target="_blank" rel="noopener">Arrestor · 40/60 well pump</a></p>')
  const field=$('urlInput');field.value=link;field.onclick=()=>field.select()
  $('copyLink').onclick=async()=>{
   field.select()
@@ -3061,7 +3144,7 @@ restoreInputs()
 window.addEventListener('hashchange',()=>{
  if(run){notify('Finish the stress test before switching experiments.');return}
  if($('modal').open)$('modal').close()
- s={...initial};CFD.mount();CFD.load();clearDye();replay=null;restoreInputs();refreshPair(true);panel();update();change(true);supplyUI();chartDraw()
+ s={...initial};CFD.mount();CFD.load();clearDye();replay=stroke=strokeFrom=null;clearTimeout(restTimer);restoreInputs();refreshPair(true);panel();update();change(true);supplyUI();chartDraw()
 })
 update();panel();transport(0);safeDraw(onResize)
 if(typeof requestAnimationFrame==='function')requestAnimationFrame(frame)

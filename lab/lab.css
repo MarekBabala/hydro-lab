@@ -1,0 +1,128 @@
+/* Valve dials: shared by the live lab and the house system */
+.dial{display:flex;flex-direction:column;align-items:center;min-width:0}
+.dial .knob{width:100%;cursor:grab;touch-action:none;border-radius:50%}
+.dial .knob:active{cursor:grabbing}
+.dial svg{display:block;width:100%;user-select:none}
+.dial .seg{fill:none;stroke:#d9e3ee;stroke-width:7;transition:stroke .12s}
+.dial .seg.on{stroke:var(--blue)}
+.dial .cap{fill:#fff;stroke:#d5e0ec;stroke-width:1.2;filter:drop-shadow(0 2px 3px #12233c26)}
+.dial .pointer path{fill:var(--blue)}
+.dial.shut .pointer path{fill:#c02617}
+.dial text{text-anchor:middle;font-weight:650;fill:var(--ink)}
+.dial .num{font-size:25px;letter-spacing:-1px;font-variant-numeric:tabular-nums}
+.dial .unit{font-size:10px;fill:var(--sub);font-weight:500}
+.dial.off{opacity:.5}
+.dial.off .knob{cursor:default}
+.nudge{display:flex;align-items:center;justify-content:space-between;width:100%;gap:4px}
+.nudge button{min-width:32px;height:28px;padding:0 5px;border:1px solid #cfdded;background:#f7faff;color:#075fdb;font-size:.8rem;font-weight:650;border-radius:7px}
+.nudge .name{font-size:.8rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#valveDials{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 12px;margin-top:var(--gap)}
+#valveDials .num{font-size:30px}
+#valveDials .unit{font-size:12px}
+#valveDials .nudge{flex-wrap:wrap;justify-content:center}
+#valveDials .name{order:-1;width:100%;text-align:center}
+#valveDials .nudge button{flex:1;min-width:0}
+#valveNote{font-size:.79rem;color:var(--sub);line-height:1.4;margin-top:9px;font-variant-numeric:tabular-nums}
+
+/* Live valve lab */
+#liveControls,#liveDash,#liveGl,#liveHud,#liveBar,#liveStatus{display:none}
+.live #standard,.live #cfdControls,.live #dash,.live #results,.live #labels,.live #base,.live #layer,.live #firstFrame,.live #startup,.live #view>footer .help{display:none!important}
+.live #liveControls{display:block}
+.live #liveGl,.live #liveHud{display:block}
+.live #liveBar{display:flex}
+.live #liveStatus:not(:empty){display:block}
+.live #view{background:#050b16}
+.live article{grid-template-rows:minmax(0,1fr) clamp(214px,25vh,268px)}
+#liveHud{touch-action:none;cursor:move}
+#liveHud:focus-visible{outline-offset:-3px}
+#liveStatus{position:absolute;top:46%;left:50%;transform:translate(-50%,-50%);max-width:min(440px,84%);text-align:center;background:#0d2140f0;color:#e3effc;padding:14px 20px;border-radius:12px;font-size:.93rem;line-height:1.5;z-index:2}
+#liveControls .field{margin-top:13px}
+#liveControls .series{margin:12px 0 0}
+#liveControls .series button{height:33px;font-size:.84rem;padding:0 3px}
+#liveDial{width:min(214px,82%);margin:12px auto 2px}
+#liveDial .nudge{margin-top:-20px;padding:0 4px}
+#liveDial .nudge button{min-width:50px;height:36px;font-size:.95rem}
+#liveDial .nudge .name{visibility:hidden}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px}
+.pair .wide{height:36px;font-size:.86rem}
+#missionCount{font-size:.82rem;color:var(--sub);font-variant-numeric:tabular-nums}
+#missions{margin-top:8px}
+#missions details{border-top:1px solid #e8eef5}
+#missions details:first-child{border-top:0}
+#missions summary{display:flex;align-items:center;gap:9px;padding:8px 0;font-size:.87rem;font-weight:550;cursor:pointer;list-style:none;line-height:1.35}
+#missions summary::-webkit-details-marker{display:none}
+#missions summary i{flex:none;width:19px;height:19px;border:1.5px solid #b9c8d9;border-radius:50%;font-size:.72rem;color:#fff}
+#missions .done summary i{background:#07876a;border-color:#07876a}
+#missions p{font-size:.83rem;line-height:1.5;color:var(--sub);padding:0 0 11px 28px}
+#liveGrid{margin-top:8px}
+#liveBar{position:absolute;left:var(--pad);right:calc(var(--pad) + 56px);bottom:17px;align-items:flex-end;justify-content:space-between;gap:14px;pointer-events:none}
+#liveBar .group{pointer-events:auto}
+#liveNudge button{height:36px;min-width:44px;font-size:.95rem;font-weight:650;color:#075fdb}
+#liveNudge output{min-width:84px;text-align:center;font-size:.95rem;color:var(--ink)}
+#liveMode button{height:36px}
+#liveLegend{display:flex;align-items:center;gap:9px;color:#d6e6f8;font-size:.79rem;font-weight:550;margin-bottom:9px;font-variant-numeric:tabular-nums}
+#legendBar{flex:1;height:7px;border-radius:5px;background:linear-gradient(90deg,#0d2169,#0f5ced,#05bdf2,#33f2c2,#ffe347,#ff6b29,#ffede0)}
+#liveLegend.pressure #legendBar{background:linear-gradient(90deg,#1a59fa,#e0f2ff,#ff3829)}
+#liveLegend.ink{visibility:hidden}
+#liveBar.offline #liveView{visibility:hidden}
+.live #view>footer{bottom:auto;top:66px;left:auto;right:var(--pad)}
+.live #tracerSpeed{display:none!important}
+.live #modelSpeed{display:flex}
+.live .speeds>span{color:#c9dbef;background:none!important}
+.live .stack{bottom:17px}
+.live #notice{bottom:82px;background:#0e2a50f7;border:1px solid #2b5c98}
+.live #liveDash{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) clamp(236px,24%,304px);gap:var(--pad);padding:14px var(--pad);border-top:1px solid var(--line);min-height:0}
+#liveDash .plot{display:flex;flex-direction:column;min-width:0;min-height:0}
+#liveDash h2{font-size:.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#liveDash .row>span{font-size:.8rem;color:var(--sub);white-space:nowrap}
+#liveDash .box{position:relative;flex:1;min-height:0;margin-top:6px}
+#curve{cursor:pointer;touch-action:pan-y}
+#liveDash .tip{position:absolute;top:0;pointer-events:none;color:#fff;background:#152a45ed;border-radius:6px;font-size:.77rem;padding:5px 8px;white-space:nowrap}
+#liveDash .legend{margin-top:3px}
+#curveKey span:before{display:none!important}
+#curveKey i{width:16px;height:3px;border-radius:2px;margin-right:6px;vertical-align:4px}
+#liveStats{display:flex;flex-direction:column;justify-content:space-between;gap:3px;border-left:1px solid var(--line);padding-left:var(--pad);font-size:.85rem;font-variant-numeric:tabular-nums}
+#liveStats .row{gap:8px}
+#liveStats .row b{white-space:nowrap}
+#liveStats .warn{color:#b3391b}
+#liveStats .hero{display:flex;align-items:baseline;gap:6px}
+#liveStats .hero b{font-size:1.75rem;letter-spacing:-1px;color:#075fde}
+#liveStats .hero em{margin:0 0 0 auto;font-size:.82rem;color:var(--sub)}
+#views button[data-v=live]:not(.active){color:#0065c8}
+#views button[data-v=live].active{background:#0c68dd;color:#fff}
+@media(max-width:1280px){
+ .live #liveDash{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 226px;gap:16px}
+ #liveStats{padding-left:14px;font-size:.79rem}
+ #curveNote{display:none}
+}
+@media(max-width:1100px){
+ .live #liveDash{grid-template-columns:minmax(0,1fr) 226px}
+ #liveDash .plot:nth-child(2){display:none}
+ #liveMode button,#liveNudge button{padding:0 8px}
+ #liveNudge output{min-width:72px;font-size:.86rem}
+}
+@media(max-width:820px){
+ .live article{grid-template-rows:clamp(400px,62svh,680px) auto}
+ .live #liveDash{grid-template-columns:1fr 1fr}
+ #liveDash .plot{height:210px}
+ #liveDash .plot:nth-child(2){display:flex}
+ #liveStats{grid-column:1/-1;border-left:0;padding-left:0;gap:7px;font-size:.88rem}
+ .live #liveControls{display:grid;grid-template-columns:1fr 1fr}
+ .live #liveControls section:first-child{grid-row:span 2}
+}
+@media(max-width:610px){
+ #views{overflow-x:auto;scrollbar-width:none;justify-content:flex-start!important}
+ #views::-webkit-scrollbar{display:none}
+ #views button{flex:0 0 auto!important;padding:0 9px!important}
+ .live article{grid-template-rows:clamp(430px,66svh,620px) auto}
+ .live #liveDash{grid-template-columns:1fr}
+ .live #liveControls{display:block}
+ #liveBar{left:8px;right:8px;bottom:8px;flex-direction:column;align-items:center;gap:8px}
+ #liveNudge{order:2}
+ .live .stack{display:none}
+ .live #view>footer{top:104px;right:8px}
+ .live .speeds>span{display:none}
+ .live #notice{bottom:142px;max-width:94%}
+ #valveDials{gap:4px 16px}
+}
+@media(prefers-reduced-motion:reduce){.dial .seg{transition:none}}
